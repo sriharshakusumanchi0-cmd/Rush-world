@@ -1,0 +1,151 @@
+<!doctype html><meta charset="utf-8"><title>Rush World</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;1,700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;overflow:hidden;font-family:'Chakra Petch',sans-serif;color:#fff}
+.panel{position:fixed;background:#14213de6;border-radius:12px;padding:14px 20px}
+h1{font-style:italic;font-size:56px;margin:0;border-bottom:8px dashed #e63946}
+#menu{left:50%;top:50%;transform:translate(-50%,-50%);display:flex;gap:30px;width:max-content;max-height:92vh;overflow:auto}
+label{display:block;margin:10px 0}select,button{font:700 18px 'Chakra Petch';padding:8px 14px;border:0;border-radius:8px}
+button{background:#ffd23f;color:#14213d;cursor:pointer}
+#hud{display:none}#stats{left:16px;top:16px;font-size:20px}#map{right:16px;top:16px;padding:8px}
+#speed{left:16px;bottom:16px;font-size:44px;font-style:italic}meter{width:220px;display:block}
+#pause{position:fixed;right:16px;bottom:16px}
+#big{position:fixed;inset:30% 0 auto;text-align:center;font:italic 700 110px 'Chakra Petch';text-shadow:0 6px #14213d;pointer-events:none}
+#end{display:none;left:50%;top:50%;transform:translate(-50%,-50%)}
+</style>
+<div id="hud"><div class="panel" id="stats"></div><canvas class="panel" id="map" width="180" height="180"></canvas>
+<div class="panel" id="speed"><span id="kmh">0</span> km/h<meter id="nitro" max="1"></meter></div><button id="pause">Pause</button></div>
+<div id="big"></div>
+<div class="panel" id="menu"><div><h1>Rush World</h1><p>Coastal Road, 3 laps</p>
+<label>Opponents <select id="bots"><option>3<option selected>5<option>7<option>10</select></label>
+<label>Difficulty <select id="diff"><option value=".82">Easy<option value=".91" selected>Medium<option value="1">Hard</select></label>
+<label>Car colour <select id="color"><option value="0xe63946">Red<option value="0xffd23f">Yellow<option value="0x2a6fdb">Blue<option value="0xffffff">White</select></label>
+<button id="start">Start race</button>
+<p>Keyboard: arrows to drive, Space to drift,<br>N for nitro, P to pause.</p></div>
+<div style="text-align:center"><img id="qr" width="220" alt="QR code for phone controller"><h2 id="code">Connecting…</h2><div id="status">Scan with your phone</div></div></div>
+<div class="panel" id="end"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=i=>document.getElementById(i),T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z);
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,1.25));R.shadowMap.enabled=true;document.body.prepend(R.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x8fd3ff);scene.fog=new T.Fog(0x8fd3ff,200,700);
+const cam=new T.PerspectiveCamera(65,1,.5,900);
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}onresize=resize;resize();
+scene.add(new T.HemisphereLight(0xffffff,0x557744,.75));
+const sun=new T.DirectionalLight(0xfff0d0,.8);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);
+Object.assign(sun.shadow.camera,{left:-50,right:50,top:50,bottom:-50,far:250});scene.add(sun,sun.target);
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function mesh(g,c,x=0,y=0,z=0,p=scene){const m=new T.Mesh(g,c.isMaterial?c:mat(c));m.position.set(x,y,z);p.add(m);return m}
+
+// track
+const N=600,W=9;
+const curve=new T.CatmullRomCurve3([[0,0],[0,160],[60,250],[170,230],[190,140],[120,80],[180,-10],[260,-80],[190,-170],[60,-130],[0,-90]].map(p=>V(p[0],0,p[1])),true);
+const P=curve.getSpacedPoints(N).slice(0,N),SEG=curve.getLength()/N;
+const tan=i=>P[(i+1)%N].clone().sub(P[(i-1+N)%N]).normalize();
+const side=(i,d,y=0)=>{const t=tan(i);return V(P[i].x+t.z*d,y,P[i].z-t.x*d)};
+function ribbon(a,b,y,color){const pos=[],col=[],idx=[],c=new T.Color();
+ for(let i=0;i<=N;i++){const j=i%N;for(const d of[a,b]){pos.push(...side(j,d,y).toArray());c.set(color(i));col.push(c.r,c.g,c.b)}
+  if(i<N){const k=i*2;idx.push(k,k+1,k+2,k+1,k+3,k+2)}}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pos,3));g.setAttribute('color',new T.Float32BufferAttribute(col,3));g.setIndex(idx);g.computeVertexNormals();
+ const m=mesh(g,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));m.receiveShadow=true}
+ribbon(-W,W,.05,i=>i%8<4?0x4a4e58:0x454953);
+for(const s of[-1,1])ribbon(s*W,s*(W+1.5),.07,i=>i%6<3?0xe63946:0xffffff);
+ribbon(-.2,.2,.09,i=>i%10<5?0xffd23f:0x484c56);
+mesh(new T.PlaneGeometry(2000,2000),0x66b857).rotation.x=-Math.PI/2;
+const sea=mesh(new T.PlaneGeometry(600,2000),0x1f9bcf,-360,.02,0);sea.rotation.x=-Math.PI/2;
+for(let i=0;i<N;i+=5)for(const s of[-1,1]){const p=side(i,s*(18+(i*7)%23));
+ if(p.x<-55||P.some(q=>q.distanceTo(p)<15))continue;
+ mesh(new T.CylinderGeometry(.4,.7,5,6),0x8a5a36,p.x,2.5,p.z);mesh(new T.ConeGeometry(3,2.5,7),0x238a4b,p.x,6,p.z)}
+for(let k=0;k<6;k++)mesh(new T.ConeGeometry(60,70+k*8,6),0x7f9c8f,420,30,-250+k*110);
+const line=mesh(new T.BoxGeometry(W*2,.6,1),0xffffff,P[0].x,7,P[0].z);
+for(const s of[-W,W])mesh(new T.BoxGeometry(.6,7,.6),0xe63946,s,-3.5,0,line);
+line.rotation.y=Math.atan2(tan(0).x,tan(0).z);
+const cones=[70,160,250,340,430,520].map((i,k)=>{const d=k%2?4:-4,p=side(i,d,.8);mesh(new T.ConeGeometry(.7,1.6,8),0xff7b00,p.x,p.y,p.z);return{i,d,p}});
+
+function makeCar(color){const g=new T.Group(),box=(w,h,l,c,y,z)=>{const m=mesh(new T.BoxGeometry(w,h,l),c,0,y,z,g);m.castShadow=true};
+ box(2.1,.6,4.2,color,.8,0);box(1.7,.6,1.8,0x1d2740,1.35,-.3);box(2.2,.15,.6,color,1.5,-1.9);
+ g.wheels=[];for(const x of[-1.1,1.1])for(const z of[-1.35,1.35]){const w=mesh(new T.CylinderGeometry(.5,.5,.45,12),0x15151a,x,.5,z,g);w.rotation.z=Math.PI/2;g.wheels.push(w)}
+ scene.add(g);return g}
+
+let cars=[],me,state='menu',time=0,count=0,laps=3,pad={},keys={},done=0;
+function setup(){cars.forEach(c=>scene.remove(c.g));cars=[];const n=+$('bots').value,skill=+$('diff').value;
+ for(let k=0;k<=n;k++){const human=k===n,back=4+k*3,i=N-back,lane=k%2?4:-4,p=side(i,lane),t=tan(i);
+  cars.push({human,name:human?'You':'Bot '+(k+1),g:makeCar(human?+$('color').value:new T.Color().setHSL((k*.13+.3)%1,.7,.5).getHex()),
+  x:p.x,z:p.z,h:Math.atan2(t.x,t.z),v:0,i,prog:-back*SEG,lat:lane,lane,nitro:.5,skill:skill*(.94+Math.random()*.08),finish:0,slide:0})}
+ me=cars[n];time=0;done=0;cars.forEach(c=>place(c,0));snap=true}
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rank=()=>[...cars].sort((a,b)=>(a.finish||1e9)-(b.finish||1e9)||b.prog-a.prog);
+
+function botInput(c){
+ let lane=c.lane;
+ const blocks=cars.filter(o=>o!==c).map(o=>({ahead:o.prog-c.prog,lat:o.lat,slow:o.v<c.v+3}))
+  .concat(cones.map(o=>({ahead:((o.i-c.i+N)%N)*SEG,lat:o.d,slow:true})));
+ for(const o of blocks)if(o.slow&&o.ahead>0&&o.ahead<24&&Math.abs(o.lat-lane)<3)lane=clamp(o.lat+(o.lat>0?-4:4),-7,7);
+ const look=(c.i+6+(c.v/6|0))%N,p=side(look,lane);
+ const bend=Math.abs(wrap(Math.atan2(tan((c.i+30)%N).x,tan((c.i+30)%N).z)-Math.atan2(tan(c.i).x,tan(c.i).z)));
+ const gap=me.prog-c.prog,target=62*c.skill/(1+bend*.55)*(gap>80?1.07:gap<-80?.94:1);
+ const steer=clamp(-wrap(Math.atan2(p.x-c.x,p.z-c.z)-c.h)*3,-1,1);
+ return{steer,gas:c.v<target,brake:c.v>target+6,nitro:bend<.2&&c.nitro>.6&&c.skill>.88}}
+
+function drive(c,dt){
+ let u;if(c.human&&!c.finish){const k=n=>keys[n]||pad[n];u={steer:(k('right')?1:0)-(k('left')?1:0),gas:k('gas'),brake:k('brake'),nitro:k('nitro'),drift:k('drift')}}else u=botInput(c);
+ const boost=u.nitro&&c.nitro>0,drift=u.drift&&u.steer&&c.v>20,off=Math.abs(c.lat)>W+1;
+ c.nitro=clamp(c.nitro+(boost?-.35:drift?.2:.035)*dt,0,1);
+ let max=boost?82:62;if(off)max=26;
+ if(u.brake)c.v-=45*dt;else if(u.gas||boost)c.v+=(boost?38:24)*(1-c.v/(max+8))*dt;else c.v-=9*dt;
+ if(c.v>max)c.v-=40*dt;c.v=clamp(c.v,u.brake?-12:0,90);
+ c.h-=u.steer*(drift?2.5:1.7)*clamp(c.v/18,-1,1)*(1-Math.abs(c.v)/220)*dt;
+ c.slide+=((drift?u.steer*.35:0)-c.slide)*Math.min(1,8*dt);
+ c.x+=Math.sin(c.h)*c.v*dt;c.z+=Math.cos(c.h)*c.v*dt}
+
+function place(c,dt){
+ let best=c.i,d=1e9;for(let k=-15;k<=15;k++){const j=(c.i+k+N)%N,q=(P[j].x-c.x)**2+(P[j].z-c.z)**2;if(q<d){d=q;best=j}}
+ let step=best-c.i;if(step>N/2)step-=N;if(step<-N/2)step+=N;c.i=best;c.prog+=step*SEG;
+ const t=tan(best);c.lat=(c.x-P[best].x)*t.z-(c.z-P[best].z)*t.x;
+ const lim=W+5;if(Math.abs(c.lat)>lim){const e=c.lat-Math.sign(c.lat)*lim;c.x-=t.z*e;c.z+=t.x*e;c.v*=.96}
+ for(const o of cones)if(Math.hypot(o.p.x-c.x,o.p.z-c.z)<1.7)c.v*=Math.pow(.05,dt);
+ c.g.position.set(c.x,0,c.z);c.g.rotation.y=c.h-c.slide;c.g.wheels.forEach(w=>w.rotation.x+=c.v*dt*2)}
+
+function update(dt){
+ time+=dt;
+ for(const c of cars){drive(c,dt);place(c,dt);
+  if(!c.finish&&c.prog>=laps*N*SEG){c.finish=time;done++}}
+ for(let a=0;a<cars.length;a++)for(let b=a+1;b<cars.length;b++){const p=cars[a],q=cars[b],dx=q.x-p.x,dz=q.z-p.z,d=Math.hypot(dx,dz)||1;
+  if(d<2.6){const e=(2.6-d)/2/d;p.x-=dx*e;p.z-=dz*e;q.x+=dx*e;q.z+=dz*e;p.v*=.995;q.v*=.995}}
+ if(me.finish&&state==='race'){state='over';$('end').style.display='block';
+  $('end').innerHTML=`<h2>You finished ${rank().indexOf(me)+1} of ${cars.length}</h2><p>Time ${me.finish.toFixed(2)} s</p><button onclick="toMenu()">Back to menu</button>`}}
+
+const mc=$('map').getContext('2d'),mp=p=>[(p.x+20)*.5+15,160-(p.z+180)*.33];
+function hud(){
+ $('stats').innerHTML=`Position ${rank().indexOf(me)+1}/${cars.length}<br>Lap ${clamp(Math.floor(me.prog/(N*SEG))+1,1,laps)}/${laps}<br>Time ${time.toFixed(1)} s<br>${Math.max(0,laps*N*SEG-me.prog)|0} m left<hr>`+rank().slice(0,5).map((c,i)=>`${i+1}. ${c.name}`).join('<br>');
+ $('kmh').textContent=Math.abs(c3(me.v))|0;$('nitro').value=me.nitro;
+ mc.clearRect(0,0,180,180);mc.strokeStyle='#fff';mc.lineWidth=4;mc.beginPath();P.forEach(p=>mc.lineTo(...mp(p)));mc.closePath();mc.stroke();
+ for(const c of cars){mc.fillStyle=c.human?'#ffd23f':'#e63946';mc.beginPath();mc.arc(...mp(c),c.human?6:4,0,7);mc.fill()}}
+const c3=v=>v*3.6;
+
+let snap=true,last=performance.now();
+function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-last)/1000,.05);last=now;
+ if(state==='count'){count-=dt;$('big').textContent=count>0?Math.ceil(count):'GO!';if(count<=0){state='race';setTimeout(()=>state!=='paused'&&($('big').textContent=''),700)}}
+ else if(state==='race'||state==='over')update(dt);
+ const f=V(Math.sin(me.h),0,Math.cos(me.h)),want=V(me.x,5,me.z).addScaledVector(f,-11);
+ snap?cam.position.copy(want):cam.position.lerp(want,1-Math.exp(-7*dt));snap=false;
+ cam.lookAt(me.x+f.x*8,1.5,me.z+f.z*8);cam.fov=65+Math.max(0,me.v-45)*.6;cam.updateProjectionMatrix();
+ sun.position.set(me.x+40,80,me.z+20);sun.target.position.set(me.x,0,me.z);
+ sea.position.y=.02+Math.sin(now/600)*.01;
+ if(state!=='menu')hud();R.render(scene,cam)}
+
+function start(){setup();state='count';count=3;$('menu').style.display=$('end').style.display='none';$('hud').style.display='block';$('start').blur()}
+function toMenu(){state='menu';$('menu').style.display='flex';$('end').style.display=$('hud').style.display='none';$('big').textContent='';setup()}
+let was;function pause(){if(state==='paused'){state=was;$('big').textContent='';$('pause').textContent='Pause'}
+ else if(state==='race'||state==='count'){was=state;state='paused';$('big').textContent='Paused';$('pause').textContent='Resume'}$('pause').blur()}
+$('start').onclick=start;$('pause').onclick=pause;$('bots').onchange=$('color').onchange=setup;
+const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'gas',ArrowDown:'brake',Space:'drift',KeyN:'nitro'};
+onkeydown=e=>{if(e.code==='KeyP')pause();if(map[e.code]){keys[map[e.code]]=true;e.preventDefault()}};
+onkeyup=e=>{if(map[e.code])keys[map[e.code]]=false};
+const s=io();s.on('connect',()=>s.emit('host'));
+s.on('room',r=>{$('qr').src=r.qr;$('code').textContent='Room '+r.code;$('status').textContent='Scan with your phone'});
+s.on('pad',on=>{pad={};$('status').textContent=on?'Phone connected':'Phone disconnected';if(!on&&state==='race')pause()});
+s.on('input',d=>pad=d||{});s.on('pause',pause);
+setup();requestAnimationFrame(frame);
+</script>

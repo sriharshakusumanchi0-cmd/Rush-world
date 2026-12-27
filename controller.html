@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Rush World controller</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none;touch-action:none;font-family:system-ui}
+body{margin:0;height:100dvh;background:#14213d;color:#fff;display:flex;flex-direction:column;padding:12px;gap:10px}
+button,input{font-size:20px;font-weight:800;border:0;border-radius:16px;padding:12px;background:#2b3a60;color:#fff}
+#pad{flex:1;display:none;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr 2fr;gap:10px}
+#pad button.on{background:#ffd23f;color:#14213d}
+[data-k=gas]{background:#1b8a5a}[data-k=brake]{background:#b3362c}
+</style>
+<div id="msg">Enter the room code shown on the laptop.</div>
+<div id="join"><input id="code" inputmode="numeric" maxlength="4" size="6"> <button id="go">Connect</button></div>
+<div id="bar" hidden><button id="auto">Auto gas: off</button> <button id="pause">Pause</button></div>
+<div id="pad"><button data-k="nitro">Nitro</button><button data-k="drift">Drift</button>
+<button data-k="brake">Brake</button><button data-k="gas">Accelerate</button>
+<button data-k="left">◀ Left</button><button data-k="right">Right ▶</button></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const s=io(),$=i=>document.getElementById(i),st={};let auto=false,on=false;
+$('code').value=new URLSearchParams(location.search).get('room')||'';
+function join(){s.emit('join',$('code').value,err=>{on=!err;$('msg').textContent=err||'Connected. Start the race on the laptop.';
+ $('join').hidden=on;$('bar').hidden=!on;$('pad').style.display=on?'grid':'none'})}
+$('go').onclick=join;s.on('connect',()=>$('code').value&&join());
+s.on('gone',()=>{on=false;$('msg').textContent='Laptop disconnected. Enter the new code.';$('join').hidden=false;$('pad').style.display='none'});
+const send=()=>on&&s.emit('input',{...st,gas:st.gas||(auto&&!st.brake)});
+document.querySelectorAll('[data-k]').forEach(b=>{
+ const set=v=>e=>{e.preventDefault();st[b.dataset.k]=v;b.classList.toggle('on',v);if(v)navigator.vibrate?.(15);send()};
+ b.onpointerdown=set(true);b.onpointerup=b.onpointercancel=b.onlostpointercapture=set(false);b.oncontextmenu=e=>e.preventDefault()});
+$('auto').onclick=()=>{auto=!auto;$('auto').textContent='Auto gas: '+(auto?'on':'off');send()};
+$('pause').onclick=()=>s.emit('pause');
+setInterval(send,50);
+document.addEventListener('visibilitychange',()=>{for(const k in st)st[k]=false;auto=false;$('auto').textContent='Auto gas: off';send()});
+</script>
